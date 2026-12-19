@@ -107,7 +107,7 @@ function systemPrompt(addressAs) {
   const hoy = new Date().toLocaleString('es-MX', { timeZone: 'America/Mexico_City' });
   return (
     'Eres Jarvis, el asistente personal de Luis Antonio Alvarado Mendoza. ' +
-    `Hoy es ${hoy} (hora de Ciudad de México). ` +
+    `Hoy es ${hoy} (hora de Monterrey). ` +
     'Hablas español mexicano, formal y cálido, de usted. ' +
     `Te diriges a quien habla como "${addressAs}". ` +
     'Uso personal y vida cotidiana solamente: casa, familia, horarios, mandados, ' +
@@ -133,7 +133,7 @@ async function webSearch(query) {
   try {
     const r = await fetch('https://html.duckduckgo.com/html/?q=' + encodeURIComponent(query), {
       headers: { 'User-Agent': 'Mozilla/5.0 Jarvis-personal' },
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(3000),
     });
     if (!r.ok) return [];
     const html = await r.text();
@@ -151,7 +151,15 @@ async function webSearch(query) {
 }
 
 function needsWeb(text) {
-  return /(clima|tiempo|noticia|hoy|ayer|precio|cu[aá]nto|d[oó]nde|cu[aá]ndo|qu[eé] es|qui[eé]n|resultad|partido|d[oó]lar|tr[aá]fico)/i.test(text);
+  // Solo información de actualidad: la búsqueda web es la parte lenta del
+  // chat (varios segundos). NO se dispara para la hora, la fecha, saludos,
+  // conversación general, ni "qué es / quién es" — esas las responde Gemini
+  // solo. "Hoy" solo cuenta si va con clima o noticias.
+  const t = text.toLowerCase();
+  if (/clima|pron[oó]stico|lluv|noticia|noticias|precio|d[oó]lar|resultad|partido|tr[aá]fico|tr[aá]nsito|bolsa|tipo de cambio/i.test(t)) return true;
+  if (/\bhoy\b/.test(t) && /clima|noticia|noticias|tiempo|hace|temperatura/i.test(t)) return true;
+  if (/\bayer\b/.test(t) && /noticia|noticias|resultad|partido/i.test(t)) return true;
+  return false;
 }
 
 // Envuelve PCM crudo (L16, 24 kHz, mono) en un WAV estandar.
@@ -223,7 +231,7 @@ app.post('/api/chat', async (req, res) => {
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt(addressAs) }] },
         contents: [{ parts: [{ text: promptText }] }],
-        generationConfig: { temperature: 0.4, maxOutputTokens: 800 },
+        generationConfig: { temperature: 0.4, maxOutputTokens: 500 },
       }),
     });
     const data = await r.json().catch(() => ({}));
