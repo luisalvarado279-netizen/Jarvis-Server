@@ -1,0 +1,1 @@
+{"dependencies":{"cors":"^2.8.5","express":"^4.21.2"},"description":"Servidor de Jarvis para Luis: IA con busqueda web (Gemini + Google Search grounding) y voz de nube (Gemini TTS). Una sola llave: GEMINI_API_KEY.","engines":{"node":">=18"},"license":"UNLICENSED","main":"server.js","name":"jarvis-server","private":true,"scripts":{"start":"node server.js"},"version":"1.0.0"}
