@@ -118,13 +118,53 @@ function systemPrompt(addressAs) {
     'expresiones de España). Cuando la pregunta sea de actualidad o necesite un ' +
     'dato concreto, usa la búsqueda web y cita las fuentes al final. ' +
     'Nunca inventes precios, horarios, clima ni resultados: si no lo encontraste ' +
-    'en la web, dilo tal cual.'
+    'en la web, dilo tal cual. ' +
+    'Si hay mensajes anteriores de la conversación, tenlos en cuenta para entender ' +
+    'preguntas de seguimiento como "¿y mañana?" o "¿y ese cuánto cuesta?".'
   );
 }
 
 function cleanText(value, maxLen) {
   if (typeof value !== 'string') return '';
   return value.trim().slice(0, maxLen);
+}
+
+// Memoria de conversación: la app manda los últimos mensajes con la IA en
+// `history` ([{role:"user"|"model", text}]). El servidor NO los guarda. Es
+// opcional: una app que no lo mande (el APK 1.4) funciona igual que antes.
+function cleanHistory(value) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  for (const m of value.slice(-12)) {
+    const role = m && (m.role === 'user' || m.role === 'model') ? m.role : '';
+    const text = cleanText(m && m.text, 1000);
+    // Gemini espera que empiece el usuario y que los turnos se alternen.
+    if (!role || !text || role !== (out.length % 2 ? 'model' : 'user')) continue;
+    out.push({ role, parts: [{ text }] });
+  }
+  if (out.length % 2) out.pop(); // el mensaje nuevo es del usuario
+  return out;
+}
+
+// Qué buscar en la web, o '' si no hace falta. Una pregunta corta de
+// seguimiento ("¿y mañana?") hereda el tema de la pregunta anterior.
+function searchQuery(text, history) {
+  if (needsWeb(text)) return text;
+  const prev = history.length ? history[history.length - 2].parts[0].text : '';
+  if (prev && needsWeb(prev) && text.length <= 60 && /^[¿\s]*(y|pero|entonces|para|en|ma[nñ]ana|hoy|ayer)(?![a-záéíóúñ])/i.test(text)) return `${prev} ${text}`;
+  return '';
+}
+
+// DuckDuckGo entrega enlaces de redirección (//duckduckgo.com/l/?uddg=...):
+// se saca la dirección real para que las fuentes abran bien.
+function realUrl(href) {
+  try {
+    const u = new URL(href.replace(/&amp;/g, '&'), 'https://duckduckgo.com');
+    const real = /(^|\.)duckduckgo\.com$/.test(u.hostname) ? u.searchParams.get('uddg') : u.href;
+    return real && /^https?:\/\//.test(real) ? real : '';
+  } catch {
+    return '';
+  }
 }
 
 // Búsqueda web gratis sin llave (DuckDuckGo). Devuelve [{title,url,snippet}].
@@ -142,7 +182,8 @@ async function webSearch(query) {
     let m;
     while ((m = re.exec(html)) && out.length < 5) {
       const strip = (s) => s.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').trim();
-      out.push({ title: strip(m[2]), url: m[1], snippet: strip(m[3]) });
+      const url = realUrl(m[1]);
+      if (url) out.push({ title: strip(m[2]), url, snippet: strip(m[3]) });
     }
     return out;
   } catch {
@@ -206,7 +247,7 @@ app.get('/api/health', (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// POST /api/chat { text, profileName, addressAs } -> { reply, sources }
+// POST /api/chat { text, profileName, addressAs, history? } -> { reply, sources }
 // ---------------------------------------------------------------------------
 app.post('/api/chat', async (req, res) => {
   const text = cleanText(req.body && req.body.text, 2000);
@@ -218,8 +259,10 @@ app.post('/api/chat', async (req, res) => {
   try {
     let sources = [];
     let promptText = `(${profileName} pregunta) ${text}`;
-    if (needsWeb(text)) {
-      sources = await webSearch(text);
+    const history = cleanHistory(req.body && req.body.history);
+    const query = searchQuery(text, history);
+    if (query) {
+      sources = await webSearch(query);
       if (sources.length) {
         promptText += '\n\nResultados web (úsalos y cita sus URLs al final, no inventes datos):\n' +
           sources.map((s, i) => `[${i + 1}] ${s.title} — ${s.url}\n${s.snippet}`).join('\n');
@@ -230,7 +273,7 @@ app.post('/api/chat', async (req, res) => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt(addressAs) }] },
-        contents: [{ parts: [{ text: promptText }] }],
+        contents: [...history, { role: 'user', parts: [{ text: promptText }] }],
         generationConfig: { temperature: 0.4, maxOutputTokens: 500 },
       }),
     });
